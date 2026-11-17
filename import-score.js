@@ -4,7 +4,7 @@ const text=(node,selector,fallback='')=>node.querySelector(selector)?.textConten
 const number=(node,selector,fallback)=>Number(text(node,selector,String(fallback)));
 const children=(node,name)=>Array.from(node.children).filter(n=>n.localName===name);
 const fail=message=>{throw new Error(message);};
-export function parseMusicXML(source, filename='Imported score', Parser=DOMParser, partId=null){
+export function parseMusicXML(source, filename='Imported score', Parser=DOMParser, partId=null, timedLines=false){
   if(source.length>8000000)fail('Choose a MusicXML file smaller than 8 MB.');
   if(/<!ENTITY/i.test(source))fail('XML entities are not supported. Export a fresh MusicXML file.');
   if(/^MThd/.test(source))fail('This is a MIDI file. MIDI score import is not supported yet. Export MusicXML from your notation app instead.');
@@ -28,6 +28,7 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
   const starts=[0],meters=[];
   const measureKeys=[];
   const raw={right:[],left:[]},clefs={right:'treble',left:'bass'},marks={right:[],left:[]},chordLabels={right:[],left:[]},openWedge={right:null,left:null};
+  const tempoWords=[];
   const warnings=new Set(['Playback uses a steady tempo. Follow expressive dynamics, pedal, ornaments, and tempo changes yourself.']);
   measures.forEach((measure,index)=>{
     const attr=children(measure,'attributes')[0];
@@ -45,6 +46,11 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
       if(['backup','forward'].includes(element.localName)){cursor+=(element.localName==='backup'?-1:1)*number(element,'duration',0)/divisions;if(cursor<-.00001)fail('Invalid backward position in MusicXML.');reached=Math.max(reached,cursor);continue;}
       // Dynamics, hairpins and pedal marks at their written position (engraving only; playback stays even).
       if(element.localName==='direction'){const hand=number(element,'staff',1)===2?'left':'right',at=base+cursor+number(element,'offset',0)/divisions;
+        if(timedLines){
+          const words=Array.from(element.querySelectorAll('direction-type > words, direction-type > metronome'),node=>
+            node.localName==='metronome'&&text(node,'beat-unit')==='quarter'?'♩ = '+text(node,'per-minute'):node.textContent.trim()).join(' ');
+          if(words)tempoWords.push({beat:at,text:words});
+        }
         for(const type of element.querySelectorAll('direction-type > *')){if(type.localName==='words'&&/^(I|IV|V7|V7\/IV|[A-G][b#]?m?7?)$/.test(type.textContent.trim())){chordLabels[hand].push({beat:at,text:type.textContent.trim()});}else if(type.localName==='dynamics'){const name=dynamicName(type.firstElementChild?.localName);if(name)marks[hand].push({beat:at,dynamic:name});}else if(type.localName==='wedge'){const kind=type.getAttribute('type');if(kind==='crescendo'||kind==='diminuendo'){openWedge[hand]=kind;marks[hand].push({beat:at,wedge:kind});}else if(kind==='stop'&&openWedge[hand]){marks[hand].push({beat:at,wedge:'stop-'+openWedge[hand]});openWedge[hand]=null;}}else if(type.localName==='pedal'){const kind=type.getAttribute('type');if(['start','stop','change'].includes(kind))marks[hand].push({beat:at,pedal:kind});}}
         continue;}
       if(element.localName!=='note')continue;
@@ -57,7 +63,7 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
         const midi=12*(octave+1)+({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[step])+alter;
         if(!Number.isInteger(midi)||midi<21||midi>108||!Number.isInteger(alter)||Math.abs(alter)>2)fail('Only standard piano pitches A0 to C8 are supported.');
         const ties=Array.from(element.querySelectorAll('tie')).map(t=>t.getAttribute('type')),slurs=Array.from(element.querySelectorAll('notations slur')).map(s=>s.getAttribute('type'));
-        const arts=['staccato','staccatissimo','accent','strong-accent','tenuto'].filter(a=>element.querySelector('articulations '+a)).concat(element.querySelector('notations fermata')?['fermata']:[]);
+        const arts=['staccato','staccatissimo','accent','strong-accent','tenuto'].filter(a=>element.querySelector('articulations '+a)).concat(element.querySelector('notations fermata')?[element.querySelector('notations fermata').getAttribute('type')==='inverted'?'invertedFermata':'fermata']:[]);
         raw[staff===2?'left':'right'].push({beat:base+start,duration,midi,step,octave,alter,voice:text(element,'voice','1')||'1',finger:text(element,'notations technical fingering'),tieStart:ties.includes('start'),tieEnd:ties.includes('stop'),arts,slurStart:slurs.includes('start'),slurStop:slurs.includes('stop')});
       }
       if(!chord){previous=cursor;cursor+=duration;}
@@ -74,7 +80,7 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
   const voices=Object.entries(raw).map(([id,notes])=>({id,events:segmentNotes(notes,starts)}));
   // Separate MusicXML voices per staff, for voice-aware engraving: one abcjs voice each, stems up then down.
   const voiceParts=Object.fromEntries(Object.entries(raw).map(([id,notes])=>[id,[...new Set(notes.map(n=>n.voice))].sort((a,b)=>Number(a)-Number(b)||a.localeCompare(b)).map(voice=>({voice,events:segmentNotes(notes.filter(n=>n.voice===voice),starts)}))]).filter(([,parts])=>parts.length>1));
-  return {title:text(doc,'work-title',text(doc,'movement-title',filename.replace(/\.(musicxml|xml|mxl)$/i,''))).slice(0,160),tempo,measures:measures.length,meter:meter||'4/4',meters,measureStarts:starts,beatsPerMeasure:starts[1],...(printedMeasures.some((n,i)=>n!==String(i+1))?{printedMeasures}:{}),...(chordLabels.right.length||chordLabels.left.length?{chordLabels}:{}),...(marks.right.length||marks.left.length?{expressions:marks}:{}),...(Object.keys(voiceParts).length?{voiceParts}:{}),clefs,measureKeys,voices,warnings:[...warnings],partId:selected.getAttribute('id'),imported:true};
+  return {...(timedLines?{timedLines,tempoWords}:{}),title:text(doc,'work-title',text(doc,'movement-title',filename.replace(/\.(musicxml|xml|mxl)$/i,''))).slice(0,160),tempo,measures:measures.length,meter:meter||'4/4',meters,measureStarts:starts,beatsPerMeasure:starts[1],...(printedMeasures.some((n,i)=>n!==String(i+1))?{printedMeasures}:{}),...(chordLabels.right.length||chordLabels.left.length?{chordLabels}:{}),...(marks.right.length||marks.left.length?{expressions:marks}:{}),...(Object.keys(voiceParts).length?{voiceParts}:{}),clefs,measureKeys,voices,warnings:[...warnings],partId:selected.getAttribute('id'),imported:true};
 }
 // Repeats and endings written out in playing order, as indexes into the written measures. A backward
 // repeat returns to the last forward repeat (or the start, or just after the previous repeat); an
@@ -96,7 +102,7 @@ export function unfoldRepeats(measures){
 }
 const dynamicNames=['pppp','ppp','pp','p','mp','mf','f','ff','fff','ffff','sfz'];
 const dynamicName=name=>dynamicNames.includes(name)?name:['sf','sfp','sffz','sfzp','fz','rfz','rf'].includes(name)?'sfz':null;
-const articulation={staccato:'.',staccatissimo:'!wedge!',accent:'!>!','strong-accent':'!>!',tenuto:'!tenuto!',fermata:'!fermata!'};
+const articulation={staccato:'.',staccatissimo:'!wedge!',accent:'!>!','strong-accent':'!>!',tenuto:'!tenuto!',fermata:'!fermata!',invertedFermata:'!invertedfermata!'};
 const wedgeMark={crescendo:'!<(!',diminuendo:'!>(!','stop-crescendo':'!<)!','stop-diminuendo':'!>)!'};
 const pedalMark={start:'"_Ped."',stop:'"_*"',change:'"_*""_Ped."'};
 // Split overlapping voices into chord slices, retaining per-note ties and fingerings.
@@ -160,11 +166,21 @@ export function importedExcerpt(score,hand,start,end,large=false,layout={}){
         const e=inBar[i];
         if(!tupletRemaining){const t=tupletAt(inBar,i,group===1.5);factor=t?.factor??1;if(t){abc+='('+t.n+':'+t.m+':'+t.count;tupletRemaining=t.count;}}
         const duration=e.duration*factor;
+        if(primary&&layout.expression&&score.timedLines){
+          const top=id===ids[0],bottom=id===ids.at(-1);
+          if(i===0){
+            if(top)abc+='"_~"';
+            if(bottom)abc+='"_!"';
+          }
+          if(top)for(const mark of score.tempoWords.filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6)){
+            abc+='"^'+mark.text.replace(/["\\\r\n]/g,' ')+'"';
+          }
+        }
         if(primary)abc+=(score.chordLabels?.[id]||[]).filter(k=>Math.abs(k.beat-e.beat)<1e-6).map(k=>'\"_'+k.text+'\"').join('');
         // A space breaks the beam: beam contiguous notes shorter than a quarter within one beat group.
         const n=inBar[i+1],beamed=!tupletRemaining&&n&&e.notes.length&&n.notes.length&&duration<1&&n.duration*(tupletAt(inBar,i+1,group===1.5)?.factor??1)<1&&Math.abs(n.beat-e.beat-e.duration)<1e-6&&Math.floor((e.beat-barStart+1e-6)/group)===Math.floor((n.beat-barStart+1e-6)/group);
         const separator=tupletRemaining&&--tupletRemaining||beamed?'':' ';
-        const here=marks.filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6),expression=here.map(k=>k.pedal?pedalMark[k.pedal]:'').join('')+here.map(k=>k.dynamic?'!'+k.dynamic+'!':k.wedge?wedgeMark[k.wedge]:'').join('');
+        const here=(score.timedLines?[]:marks).filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6),expression=here.map(k=>k.pedal?pedalMark[k.pedal]:'').join('')+here.map(k=>k.dynamic?'!'+k.dynamic+'!':k.wedge?wedgeMark[k.wedge]:'').join('');
         if(!e.notes.length){abc+=expression+(secondary?'x':'z')+fraction(duration)+separator;continue;}
         const tokens=e.notes.map((n,i)=>{const p=e.spellings[i];let pitch=p.octave>=5?p.step.toLowerCase()+"'".repeat(p.octave-5):p.step+','.repeat(Math.max(0,4-p.octave));const previous=accidentals.get(pitch)??keyAlter(p.step,fifths);const accidental=p.alter===previous?'':p.alter>0?'^'.repeat(p.alter):p.alter<0?'_'.repeat(-p.alter):'=';accidentals.set(pitch,p.alter);return accidental+pitch+(e.tieStarts.includes(n)?'-':'');});
         const fingering=e.fingers.filter(f=>/^[1-5]$/.test(f)).map(f=>'!'+f+'!').join('');

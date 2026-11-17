@@ -2,13 +2,15 @@ import {timingState,recordTimedRound,estimatePractice,timeText,dailyState,addPra
 import {MidiKeys,MidiConnection,midiTargets,matchesTarget,RhythmCheck,timingWindow} from './midi.js?v=8';
 import {makeCues,cueState,stepBeat,alteredNoteHeads,spelledNotes,noteLabel} from './follower.js?v=15';
 import {PianoSound, scheduleFrom, encodeWav} from './piano.js?v=6';
-import {loadRepertoire,mergeRepertoire} from './repertoire.js?v=3';
+import {loadRepertoire,mergeRepertoire} from './repertoire.js?v=4';
 import {score as builtinScore} from './score-data.js';
 import {freshState,rememberStage,switchStage,rateRound,chooseLesson,makeSections,recordKey,recordKeyPattern,nextLoopPoints,loopRange} from './practice.js?v=21';
+import {shapePianoNotes} from './expressive-piano.js';
+import {drawExpressionLines} from './expression-lines.js';
 import {renderWindow,contextMeasures,lineBars,firstSectionNode} from './view.js?v=3';
-import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=26';
+import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=27';
 import {BUILTIN,progressKey,scoreId,listScores,storeScore,deleteScore,listRecordings,storeRecording,deleteRecording,deleteRecordings} from './library.js?v=13';
-import {settings,settingByKey,groups,validate,actions,validKeys,presets,matchingPreset} from './settings.js?v=8';
+import {settings,settingByKey,groups,validate,actions,validKeys,presets,matchingPreset} from './settings.js?v=9';
 const bundled = await loadRepertoire();
 const opening = bundled.entries[0];
 if (!opening) {
@@ -66,7 +68,7 @@ function startJoinDrill(practice=false){
 $('joinDrill').onclick=()=>startJoinDrill();
 $('guideStep').onchange=e=>{if(e.target.value!==''){setGuide(Number(e.target.value));render();}};
 $('guideNext').onclick=()=>{setGuide($('guideStep').value===''?0:Math.min(riverPlan.length-1,Number($('guideStep').value)+1));render();};
-function loadState(){let stored={};try{stored=JSON.parse(localStorage.getItem(storageKey)||'{}');}catch{}if(activeId!==BUILTIN)sections=makeSections(score.measures,[1,2,4].includes(stored.sectionSize)?stored.sectionSize:2);state=freshState(stored,sections,score.measures,pieceDefaults());if(activeId===BUILTIN)state.sectionSize=2;if(!Object.hasOwn(stored,'rampTarget')&&score.tempo)state.rampTarget=validate('rampTarget',score.tempo);state.practiceTiming=timingState(stored.practiceTiming);applySectionText();if(isRiver()){if(Number.isInteger(stored.riverStep)&&riverPlan[stored.riverStep])state.riverStep=stored.riverStep;else{setGuide(0);state.tempo=50;}}}
+function loadState(){let stored={};try{stored=JSON.parse(localStorage.getItem(storageKey)||'{}');}catch{}if(activeId!==BUILTIN)sections=makeSections(score.measures,[1,2,4].includes(stored.sectionSize)?stored.sectionSize:2);state=freshState({...score.practiceDefaults,...stored},sections,score.measures,pieceDefaults());if(activeId===BUILTIN)state.sectionSize=2;if(!Object.hasOwn(stored,'rampTarget')&&score.tempo)state.rampTarget=validate('rampTarget',score.tempo);state.practiceTiming=timingState(stored.practiceTiming);applySectionText();if(isRiver()){if(Number.isInteger(stored.riverStep)&&riverPlan[stored.riverStep])state.riverStep=stored.riverStep;else{setGuide(0);state.tempo=50;}}}
 loadState();
 const today=()=>new Date().toLocaleDateString('en-CA');
 let daily=dailyState();try{daily=dailyState(JSON.parse(localStorage.getItem('piano-daily')||'{}'));}catch{}
@@ -127,7 +129,9 @@ function render(){
  try{const w=scoreWindow(),size=layout(w),abc=excerpt(w,size),text=document.body.classList.contains('focus-mode')?abc.replace(/^T:.*\n/m,''):abc;
  // Only re-engrave when the notation itself changes; a new section only changes dimming, cues and scroll.
  if(text+'|'+size.width!==renderedAbc||!$('notation').querySelector('svg')){const started=performance.now();ABCJS.renderAbc('notation',text,{responsive:'resize',staffwidth:size.width,add_classes:true,paddingright:10,paddingleft:10});renderedAbc=text+'|'+size.width;if(state.scoreView==='piece'&&performance.now()-started>400)$('libraryStatus').textContent='This long score takes a moment to draw. For faster section changes choose Show: measures around the section.';}
- decorateScore(w);bindCues(w);systemBounds=new Map();drawNoteNames();showLoop();scrollToSection(w);}catch(error){renderedAbc=null;$('notation').textContent='Notation could not render. Use the PDF download below.';console.error(error);}
+ bindCues(w);
+ if(score.timedLines&&state.showExpression)drawExpressionLines($('notation'),score,w,starts);
+ decorateScore(w);systemBounds=new Map();drawNoteNames();showLoop();scrollToSection(w);}catch(error){renderedAbc=null;$('notation').textContent='Notation could not render. Use the PDF download below.';console.error(error);}
  $('noteGuide').replaceChildren();const events=eventsFor(score,state.hand,section().start,section().end);
  for(let m=section().start;m<=section().end;m++){const row=document.createElement('div');row.className='note-row';const title=document.createElement('strong');title.textContent='Bar '+measureLabel(m);row.append(title);const text=document.createElement('div');for(const e of events.filter(e=>barAt(e.beat)===m)){const line=document.createElement('div');let beat=beatIn(e.beat)+1,where=Number.isInteger(beat)?'Beat '+beat:'Beat '+Number(beat.toFixed(3));line.textContent=(state.hand==='both'?(e.voice==='left'?'LH ':'RH '):'')+where+': '+(e.notes.length?e.notes.map(noteName).join(' + '):'rest')+' · '+e.duration+' beat'+(e.duration===1?'':'s')+(e.notes.length&&fingers(e)?' · fingers '+fingers(e):'');text.append(line);}row.append(text);$('noteGuide').append(row);}
  $('feedback').textContent=state.rated?'This round is logged. Choose the next round button below when you are ready.':'A clean attempt means correct notes, the written rests, steady counting, and the chosen fingering.';document.querySelectorAll('[data-rating]').forEach(b=>b.disabled=!!state.rated);$('next').textContent=state.phase==='perform'?'Start another play-through →':'Next practice round →';renderProgress();renderPlan();
@@ -138,6 +142,12 @@ function click(start,strong){piano.click(start,strong,display.metronomeSound);}
 function clockText(beats){let sec=Math.max(0,Math.round(beats*60/state.tempo));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');}
 function updatePosition(beat){const total=sectionLength(),span=loopRange(activeLoop(),total);positionBeat=Math.max(span.a,Math.min(span.b,beat));const m=Math.min(barAt(sectionStart()+positionBeat),section().end),flagged=state.flags.includes(m);$('flagMeasure').setAttribute('aria-pressed',String(flagged));$('flagMeasure').textContent=(flagged?'⚑ Unflag measure ':'⚑ Flag measure ')+m;$('seek').value=positionBeat;$('seek').setAttribute('aria-valuetext','Measure '+Math.min(barAt(sectionStart()+positionBeat),section().end)+', beat '+(Math.floor(beatIn(sectionStart()+positionBeat))+1));$('timeLabel').textContent=clockText(positionBeat)+' / '+clockText(total);}
 function selectedEvents(){let events=eventsFor(score,score.vocalLine?'both':state.hand,section().start,section().end);if(score.vocalLine||$('melody').checked)events=events.concat(eventsFor(score,'melody',section().start,section().end));return events;}
+function scheduledPiano(events,from,to){
+ const notes=scheduleFrom(events,from,to);
+ if(!score.playExpressions)return notes;
+ const marks=Object.values(score.expressions).flat().sort((a,b)=>a.beat-b.beat);
+ return shapePianoNotes(notes,marks,from,to);
+}
 function voiceLevel(voice){return voice==='left'?(state.leftVolume??70)/100:voice==='right'?(state.rightVolume??80)/100:.65;}
 function highlight(events=[]){const lit=new Set(events.flatMap(e=>e.notes)),left=new Set(events.filter(e=>e.voice==='left').flatMap(e=>e.notes));document.querySelectorAll('#keyboard button').forEach(k=>{const n=Number(k.dataset.note);k.classList.toggle('lit',lit.has(n));k.classList.toggle('left',left.has(n));});}
 // Every rendered note is a cue; only those inside the section drive highlighting and stepping.
@@ -199,7 +209,7 @@ async function play(practice=false,from=positionBeat,resuming=false,looping=fals
   }))).concat(events.map(event=>({...event,beat:event.beat+6})));
  }
  if(!silent)for(let b=0;b<count/lead.pulse-1e-9;b++)click(start+b*lead.pulse*seconds,b%lead.pulses===0);
- if(!practice)for(const e of scheduleFrom(playbackEvents,offset+from,offset+span.b))for(const n of e.notes)piano.note(n,start+(count+e.at)*seconds,e.length*seconds,voiceLevel(e.voice),e.voice==='left'?-.15:e.voice==='right'?.15:0);
+ if(!practice)for(const e of scheduledPiano(playbackEvents,offset+from,offset+span.b))for(const n of e.notes)piano.note(n,start+(count+e.at)*seconds,e.length*seconds,voiceLevel(e.voice)*(e.level??1),e.voice==='left'?-.15:e.voice==='right'?.15:0);
  // Metronome patterns: every click, only each measure's first beat, or silent every second measure.
  if(joinDrill && $('metronome').checked && !silent){
   const tick=state.metronomeSub==='eighth'?.5:1;
@@ -459,7 +469,7 @@ let resizeTimer=0;addEventListener('resize',()=>{clearTimeout(resizeTimer);resiz
 $('seek').oninput=()=>{$('timeLabel').textContent=clockText(Number($('seek').value))+' / '+clockText(sectionLength());};
 $('seek').onchange=()=>seekTo(Number($('seek').value));
 $('importProgress').onchange=restoreBackup;
-$('downloadAudio').onclick=async()=>{const button=$('downloadAudio');button.disabled=true;stopAudio();stopMic();try{const tempo=state.tempo,start=sectionStart(),end=starts[section().end],events=selectedEvents(),length=end-start,levels={left:voiceLevel('left'),right:voiceLevel('right'),melody:.65},volume=(state.volume??75)/100,filename=score.title.replace(/[^a-z0-9]+/gi,'-')+'-mm-'+section().start+'-'+section().end+'-'+state.hand+'-'+tempo+'bpm.wav';const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Offline)throw new Error('Audio export is not available in this browser.');const offline=new Offline(2,Math.ceil((length*60/tempo+.7)*44100),44100),instrument=new PianoSound(offline);instrument.volume(volume);await instrument.load(events.flatMap(e=>e.notes),(done,all)=>{$('downloadStatus').textContent='Preparing piano samples '+done+'/'+all+'…';});$('downloadStatus').textContent='Rendering your piano audio…';for(const e of scheduleFrom(events,start,end))for(const n of e.notes)instrument.note(n,.03+e.at*60/tempo,e.length*60/tempo,levels[e.voice],e.voice==='left'?-.15:e.voice==='right'?.15:0);const audio=await offline.startRendering(),blob=encodeWav(audio),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('downloadStatus').textContent='Piano WAV ready: '+filename+'. No count-in or metronome. Credit Alexander Holm if redistributing this sampled audio.';}catch(error){$('downloadStatus').textContent='Could not export the audio. Check the connection and try again. '+error.message;}finally{button.disabled=false;}};
+$('downloadAudio').onclick=async()=>{const button=$('downloadAudio');button.disabled=true;stopAudio();stopMic();try{const tempo=state.tempo,start=sectionStart(),end=starts[section().end],events=selectedEvents(),length=end-start,levels={left:voiceLevel('left'),right:voiceLevel('right'),melody:.65},volume=(state.volume??75)/100,filename=score.title.replace(/[^a-z0-9]+/gi,'-')+'-mm-'+section().start+'-'+section().end+'-'+state.hand+'-'+tempo+'bpm.wav';const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Offline)throw new Error('Audio export is not available in this browser.');const offline=new Offline(2,Math.ceil((length*60/tempo+.7)*44100),44100),instrument=new PianoSound(offline);instrument.volume(volume);await instrument.load(events.flatMap(e=>e.notes),(done,all)=>{$('downloadStatus').textContent='Preparing piano samples '+done+'/'+all+'…';});$('downloadStatus').textContent='Rendering your piano audio…';for(const e of scheduledPiano(events,start,end))for(const n of e.notes)instrument.note(n,.03+e.at*60/tempo,e.length*60/tempo,levels[e.voice]*(e.level??1),e.voice==='left'?-.15:e.voice==='right'?.15:0);const audio=await offline.startRendering(),blob=encodeWav(audio),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('downloadStatus').textContent='Piano WAV ready: '+filename+'. No count-in or metronome. Credit Alexander Holm if redistributing this sampled audio.';}catch(error){$('downloadStatus').textContent='Could not export the audio. Check the connection and try again. '+error.message;}finally{button.disabled=false;}};
 // Shortcut actions; the keys come from the device settings. Form controls keep their own keys.
 const shortcuts={playPause:()=>{if(transport)pausePlayback();else play();},previousNote:()=>$('previousNote').click(),nextNote:()=>$('nextNote').click(),openSettings,peek:()=>$('notation').classList.add('peek'),loop:()=>{const s=$('loop');s.selectedIndex=(s.selectedIndex+1)%s.options.length;$('playStatus').textContent='Loop: '+s.selectedOptions[0].textContent;},metronome:()=>{$('metronome').checked=!$('metronome').checked;$('playStatus').textContent='Metronome '+($('metronome').checked?'on':'off')+(playing?' from the next start':'');},rate1:()=>rateKey(0),rate2:()=>rateKey(1),rate3:()=>rateKey(2),nextRound:()=>$('next').click()};
 const rateKey=i=>document.querySelector('[data-rating="'+i+'"]').click();

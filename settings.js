@@ -27,7 +27,7 @@ export const settings=[
  select('dimStyle','piece','score','How the rest is dimmed','fade',[['fade','Fade'],['grey','Grey'],['blur','Blur']],'render'),
  select('highlightStyle','piece','score','Current-note style','fill',[['fill','Coloured notes'],['outline','Outlined notes'],['cursor','Cursor line']],'render'),
  check('separateVoices','piece','score','Engrave each voice separately',false,'render',{help:'Imported polyphony: stems up for the upper voice, down for the lower, instead of merged chords.'}),
- check('showExpression','piece','score','Dynamics, articulation, slurs and pedal marks',false,'render',{help:'Imported scores. Engraving only: playback stays even.'}),
+ check('showExpression','piece','score','Dynamics, articulation, slurs and pedal marks',false,'render',{help:'Show the printed markings in imported scores.'}),
  select('noteNames','piece','score','Note names on noteheads','off',[['off','Off'],['letters','Letters (C D E)'],['solfege','Fixed do (Do Re Mi)']],'render'),
  check('printNoteNames','piece','score','Print note names',false,'render'),
  check('showKeyboard','piece','score','Keyboard under the score',false,'render',{help:'Shows the keys to play now and outlines the next ones.'}),

@@ -1,7 +1,7 @@
-import {parseMusicXML} from './import-score.js?v=25';
+import {parseMusicXML} from './import-score.js?v=27';
 import {scoreId} from './library.js?v=13';
 
-export const repertoireFiles=['Red-River-Valley-Bb.musicxml','Red-River-Valley-C.musicxml','Auld-Lang-Syne-F.musicxml'];
+export const repertoireFiles=['Red-River-Valley-Bb.musicxml','Red-River-Valley-C.musicxml','Auld-Lang-Syne-F.musicxml','Seventh-Street-Blues.musicxml'];
 // Bundled pieces use the same content identity as imports and portable backups.
 export async function loadRepertoire(fetcher=fetch,Parser=DOMParser){
  const entries=[],warnings=[];
@@ -10,7 +10,13 @@ export async function loadRepertoire(fetcher=fetch,Parser=DOMParser){
   if(!response.ok)throw new Error('HTTP '+response.status);
   const source=await response.text();
   const partId=filename==='Auld-Lang-Syne-F.musicxml'?'P':null;
-  const score=parseMusicXML(source,filename,Parser,partId);
+  const blues=filename==='Seventh-Street-Blues.musicxml';
+  const score=parseMusicXML(source,filename,Parser,partId,blues);
+  if(blues){
+   score.playExpressions=true;
+   score.warnings=['Playback follows dynamics and sustain pedal at your selected practice tempo.'];
+   score.practiceDefaults={phase:'mix',tempo:score.tempo,showExpression:true,separateVoices:true};
+  }
   if(partId){
    const melody=parseMusicXML(source,filename,Parser,'V');
    const doc=new Parser().parseFromString(source,'application/xml');

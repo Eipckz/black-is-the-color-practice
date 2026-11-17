@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {DOMParser} from 'linkedom';
+import {loadRepertoire} from '../repertoire.js';
+import {eventsFor} from '../engine.js';
+import {scheduleFrom} from '../piano.js';
+import {shapePianoNotes} from '../expressive-piano.js';
+
+test('Seventh Street Blues keeps the held inner voice, offbeat pedal changes and printed shaping',async()=>{
+  const {entries}=await loadRepertoire(async url=>({ok:true,text:async()=>fs.readFileSync(url,'utf8')}),DOMParser);
+  const {score}=entries.find(e=>e.filename==='Seventh-Street-Blues.musicxml');
+  assert.equal(score.measures,32);
+  assert.equal(score.tempo,88);
+  const marks=Object.values(score.expressions).flat().sort((a,b)=>a.beat-b.beat);
+  assert.deepEqual(marks.filter(m=>m.dynamic).map(m=>[m.beat,m.dynamic]),[[0,'p'],[8,'mp'],[46,'p'],[48,'mf'],[64,'mp'],[80,'mf'],[126,'p']]);
+  const pedals=marks.filter(m=>m.pedal);
+  assert.equal(pedals.filter(m=>m.pedal==='change').length,58);
+  assert.deepEqual(pedals.slice(4,8).map(m=>m.beat),[8,10.5,12,14.5]);
+  assert.deepEqual(pedals.at(-1),{beat:128,pedal:'stop'});
+  const events=eventsFor(score,'both',1,32);
+  const notes=shapePianoNotes(scheduleFrom(events,0,128),marks,0,128);
+  const get=(beat,midi)=>notes.find(n=>n.beat===beat&&n.notes.includes(midi));
+  assert.equal(get(8,60).length,4);
+  assert.equal(get(10,64).length,.5);
+  assert.equal(get(10.5,62).length,1.5);
+  assert.equal(get(48,64).level>.6,true);
+  assert.ok(get(6,60).level>get(4,59).level);
+  assert.ok(get(44,55).level>get(46,55).level);
+  assert.equal(get(126,64).length,2);
+});

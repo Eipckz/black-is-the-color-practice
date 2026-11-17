@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {DOMParser} from 'linkedom';
-import {loadRepertoire,mergeRepertoire} from '../repertoire.js';
+import {loadRepertoire,mergeRepertoire,repertoireFiles} from '../repertoire.js';
 import {parseMusicXML,importedExcerpt} from '../import-score.js';
 import {scheduleFrom} from '../piano.js';
 import {eventsFor} from '../engine.js';
@@ -40,9 +40,9 @@ test('Roman chord labels engrave below the left hand without automatic accompani
 });
 test('bundled repertoire shares import identities, merges without duplicates, and tolerates one failed file',async()=>{
  const fetcher=async url=>({ok:true,text:async()=>fs.readFileSync(url,'utf8')});
- const {entries,warnings}=await loadRepertoire(fetcher,DOMParser);assert.equal(entries.length,3);assert.equal(warnings.length,0);
+ const {entries,warnings}=await loadRepertoire(fetcher,DOMParser);assert.equal(entries.length,repertoireFiles.length);assert.equal(warnings.length,0);
  const saved=[{...entries[0],bundled:undefined},{id:'user',score:{title:'Own piece'}}];
- const merged=mergeRepertoire(saved,entries);assert.equal(merged.length,4);assert.equal(merged[0].bundled,true);assert.equal(merged[1].id,'user');
+ const merged=mergeRepertoire(saved,entries);assert.equal(merged.length,repertoireFiles.length+1);assert.equal(merged[0].bundled,true);assert.equal(merged[1].id,'user');
  const partial=await loadRepertoire(async url=>url.pathname.endsWith('-C.musicxml')?{ok:false,status:503}:fetcher(url),DOMParser);
- assert.equal(partial.entries.length,2);assert.equal(partial.warnings.length,1);
+ assert.equal(partial.entries.length,repertoireFiles.length-1);assert.equal(partial.warnings.length,1);
 });
