@@ -6,6 +6,11 @@ function database(){return new Promise((resolve,reject)=>{const request=indexedD
 async function transact(mode,operation,name='scores'){const db=await database();return new Promise((resolve,reject)=>{const transaction=db.transaction(name,mode);const request=operation(transaction.objectStore(name));transaction.oncomplete=()=>{db.close();resolve(request.result);};transaction.onerror=()=>{db.close();reject(transaction.error);};transaction.onabort=()=>{db.close();reject(transaction.error||new Error('Library save cancelled.'));};});}
 export const listScores=()=>transact('readonly',store=>store.getAll());
 export const storeScore=entry=>transact('readwrite',store=>store.put(entry));
+export const storeScores=entries=>transact('readwrite',store=>{
+  let lastRequest;
+  for(const entry of entries)lastRequest=store.put(entry);
+  return lastRequest;
+});
 
 export const deleteScore=id=>transact('readwrite',store=>store.delete(id));
 export const listRecordings=piece=>transact('readonly',store=>store.index('piece').getAll(piece),'recordings');

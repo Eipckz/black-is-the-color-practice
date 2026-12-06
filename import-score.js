@@ -4,7 +4,7 @@ const text=(node,selector,fallback='')=>node.querySelector(selector)?.textConten
 const number=(node,selector,fallback)=>Number(text(node,selector,String(fallback)));
 const children=(node,name)=>Array.from(node.children).filter(n=>n.localName===name);
 const fail=message=>{throw new Error(message);};
-export function parseMusicXML(source, filename='Imported score', Parser=DOMParser, partId=null, timedLines=false){
+export function parseMusicXML(source, filename='Imported score', Parser=DOMParser, partId=null, timedLines=false, preserveShortBars=false){
   if(source.length>8000000)fail('Choose a MusicXML file smaller than 8 MB.');
   if(/<!ENTITY/i.test(source))fail('XML entities are not supported. Export a fresh MusicXML file.');
   if(/^MThd/.test(source))fail('This is a MIDI file. MIDI score import is not supported yet. Export MusicXML from your notation app instead.');
@@ -70,6 +70,7 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
       reached=Math.max(reached,start+duration);
     }
     // A short opening measure is a pickup: it ends on the first barline. Other short measures are padded at the end.
+    if(preserveShortBars&&measure.getAttribute('implicit')==='yes'&&reached>0&&reached<length-.00001){starts.push(base+reached);return;}
     if(index===0&&reached<length-.00001){for(const n of [...raw.right,...raw.left,...marks.right,...marks.left,...chordLabels.right,...chordLabels.left])n.beat+=length-reached;warnings.add('Pickup measure placed at the end of bar 1.');}
     else if(reached<length-.00001)warnings.add('Short measures are padded with rests to the full meter.');
     starts.push(base+length);

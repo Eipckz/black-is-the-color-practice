@@ -8,8 +8,8 @@ import {freshState,rememberStage,switchStage,rateRound,chooseLesson,makeSections
 import {shapePianoNotes} from './expressive-piano.js';
 import {drawExpressionLines} from './expression-lines.js';
 import {renderWindow,contextMeasures,lineBars,firstSectionNode} from './view.js?v=3';
-import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=27';
-import {BUILTIN,progressKey,scoreId,listScores,storeScore,deleteScore,listRecordings,storeRecording,deleteRecording,deleteRecordings} from './library.js?v=13';
+import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=28';
+import {BUILTIN,progressKey,scoreId,listScores,storeScore,storeScores,deleteScore,listRecordings,storeRecording,deleteRecording,deleteRecordings} from './library.js?v=14';
 import {settings,settingByKey,groups,validate,actions,validKeys,presets,matchingPreset} from './settings.js?v=9';
 const bundled = await loadRepertoire();
 const opening = bundled.entries[0];
@@ -18,6 +18,47 @@ if (!opening) {
  throw new Error(bundled.warnings.join(' '));
 }
 let score=opening.score, activeId=opening.id, library=[...bundled.entries], starts=measureStarts(score);
+let allScores=[...library];
+const selectionKey='piano-practice-library-selection';
+let librarySelection;
+try{librarySelection=JSON.parse(localStorage.getItem(selectionKey)||'null');}catch{}
+function selectLibrary(selection){
+  const map=new Map(allScores.map(entry=>[entry.id,entry]));
+  const selected=Array.isArray(selection?.ids)?selection.ids.map(id=>map.get(id)).filter(Boolean):[];
+  librarySelection=selected.length?selection:null;
+  library=selected.length?selected:[...allScores];
+}
+function rememberLibrary(){
+  if(librarySelection)localStorage.setItem(selectionKey,JSON.stringify(librarySelection));
+  else localStorage.removeItem(selectionKey);
+}
+function scoreFromEntry(entry){
+  const parse=id=>parseMusicXML(entry.source,entry.filename,DOMParser,id,Boolean(entry.studyScore),Boolean(entry.studyScore));
+  const piece=parse(entry.partId||null);
+  if(entry.title)piece.title=String(entry.title).trim().slice(0,160)||piece.title;
+  if(entry.studyScore)piece.practiceDefaults={showExpression:true,separateVoices:true};
+  if(entry.vocalPartId){
+    const vocal=parse(entry.vocalPartId);
+    if(vocal.measureStarts.length!==piece.measureStarts.length||
+       vocal.measureStarts.some((beat,i)=>Math.abs(beat-piece.measureStarts[i])>1e-5)){
+      throw new Error('The melody and accompaniment use different measure timing.');
+    }
+    const xml=new DOMParser().parseFromString(entry.source,'application/xml');
+    const part=Array.from(xml.querySelectorAll('part')).find(node=>node.getAttribute('id')===entry.vocalPartId);
+    vocal.lyrics=Array.from(part.children)
+      .filter(bar=>bar.localName==='measure')
+      .map(bar=>Array.from(bar.children)
+        .filter(note=>note.localName==='note'&&!note.querySelector('chord'))
+        .map(note=>{
+          const token=note.querySelector('lyric text')?.textContent;
+          const position=note.querySelector('lyric syllabic')?.textContent;
+          return token?token+(['begin','middle'].includes(position)?'-':''):'_';
+        }));
+    piece.vocalLine=vocal;
+    piece.voices.push({...vocal.voices.find(voice=>voice.id==='right'),id:'melody'});
+  }
+  return piece;
+}
 import {noteName,frequency,eventsFor,voiceEventsFor,detectPitch,acceptPitch,validateProgress,measureStarts,measureAt} from './engine.js?v=9';
 const $=id=>document.getElementById(id);
 const builtinSections=[
@@ -530,20 +571,54 @@ function renderPlan(){
 }
 $('saveTargets').onclick=()=>{const values=['targetLearn','targetMix','targetPolish'].map(id=>Number($(id).value));if(values.some(n=>!Number.isInteger(n)||n<1||n>10000)){$('targetStatus').textContent='Enter whole numbers between 1 and 10,000.';return;}['learn','mix','polish'].forEach((p,i)=>state.targets[p]=values[i]);state.targetsEdited=true;save();renderPlan();$('targetStatus').textContent='Targets saved. Extra rounds are always available.';};
 function downloadJSON(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function refreshLibrary(){const select=$('scoreLibrary');select.replaceChildren();for(const entry of library)select.append(new Option(entry.score.title,entry.id));select.value=activeId;renderLibraryList();}
+function refreshLibrary(){const select=$('scoreLibrary');
+ $('practiceLibraryTitle').textContent=librarySelection?.label||'Your library';
+ $('showFullLibrary').hidden=!librarySelection;select.replaceChildren();for(const entry of library)select.append(new Option(entry.score.title,entry.id));select.value=activeId;renderLibraryList();}
 function activateScore(id){stopReplay();setTimeout(renderRecordings);const entry=library.find(e=>e.id===id);if(!entry)return;stopAudio();stopMic();save();activeId=id;score=id===BUILTIN?builtinScore:entry.score;starts=measureStarts(score);sections=id===BUILTIN?builtinSections:makeSections(score.measures);storageKey=progressKey(id);loadState();fillSelectors();render();refreshLibrary();try{localStorage.setItem('piano-active-score',id);}catch{}$('midiResults').textContent='';}
 $('scoreLibrary').onchange=()=>activateScore($('scoreLibrary').value);
 $('addScores').onclick=()=>$('scoreFiles').click();
+$('loadPracticeLibrary').onclick=()=>$('importProgress').click();
+$('showFullLibrary').onclick=()=>{selectLibrary(null);rememberLibrary();refreshLibrary();};
 $('scoreFiles').onchange=async event=>{const files=[...event.target.files];if(!files.length)return;$('addScores').disabled=true;$('scoreLibrary').disabled=true;const results=[];let last=null;
- try{for(const file of files){try{const source=await readMusicXMLFile(file);let parsed,partId=null;try{parsed=parseMusicXML(source,file.name);}catch(error){if(!error.parts)throw error;partId=await choosePianoPart(error.parts,file.name);if(!partId){results.push(file.name+': import cancelled.');continue;}parsed=parseMusicXML(source,file.name,DOMParser,partId);}const id=await scoreId(partId?source+'\nPiano part: '+partId:source);if(library.some(e=>e.id===id)){results.push(file.name+': already in your library; progress kept.');last=id;continue;}const entry={id,source,filename:file.name,partId,score:parsed};await storeScore(entry);library.push(entry);last=id;results.push(file.name+': imported '+parsed.measures+' measures.');}catch(error){results.push(file.name+': '+error.message);}}if(last)activateScore(last);$('libraryStatus').textContent=results.join('\n');}finally{$('addScores').disabled=false;$('scoreLibrary').disabled=false;event.target.value='';}
+ try{for(const file of files){try{const source=await readMusicXMLFile(file);let parsed,partId=null;try{parsed=parseMusicXML(source,file.name);}catch(error){if(!error.parts)throw error;partId=await choosePianoPart(error.parts,file.name);if(!partId){results.push(file.name+': import cancelled.');continue;}parsed=parseMusicXML(source,file.name,DOMParser,partId);}const id=await scoreId(partId?source+'\nPiano part: '+partId:source);if(library.some(e=>e.id===id)){results.push(file.name+': already in your library; progress kept.');last=id;continue;}const entry={id,source,filename:file.name,partId,score:parsed};await storeScore(entry);if(!allScores.some(item=>item.id===id))allScores.push(entry);library.push(entry);if(librarySelection){librarySelection.ids=library.map(item=>item.id);rememberLibrary();}last=id;results.push(file.name+': imported '+parsed.measures+' measures.');}catch(error){results.push(file.name+': '+error.message);}}if(last)activateScore(last);$('libraryStatus').textContent=results.join('\n');}finally{$('addScores').disabled=false;$('scoreLibrary').disabled=false;event.target.value='';}
 };
 async function restoreBackup(event){const file=event.target.files?.[0];if(!file)return;try{
  if(file.size>50000000)throw new Error('This backup exceeds 50 MB.');const data=JSON.parse(await file.text());
+ if(data.version===3 && data.kind==='practice-repertoire'){
+   if(!Array.isArray(data.entries)||!data.entries.length||data.entries.length>100||
+      typeof data.label!=='string'||!data.label.trim())throw new Error('Invalid practice library.');
+   const next=[];
+   const ids=new Set();
+   for(const entry of data.entries){
+     if(typeof entry.source!=='string'||typeof entry.filename!=='string')throw new Error('Invalid score entry.');
+     const id=await scoreId(entry.partId?entry.source+'\nPiano part: '+entry.partId:entry.source);
+     if(id!==entry.id||ids.has(id))throw new Error('A score does not match its identity or appears twice.');
+     ids.add(id);
+     const candidate={id,filename:entry.filename,source:entry.source,title:entry.title,
+       partId:entry.partId||null,vocalPartId:entry.vocalPartId||null,studyScore:true};
+     next.push({...candidate,score:scoreFromEntry(candidate)});
+   }
+   await storeScores(next);
+   const replacements=new Map(allScores.map(entry=>[entry.id,entry]));
+   for(const entry of next)replacements.set(entry.id,entry);
+   allScores=[...replacements.values()];
+   selectLibrary({label:data.label.trim().slice(0,80),ids:next.map(entry=>entry.id)});
+   rememberLibrary();
+   activateScore(library[0].id);
+   $('libraryStatus').textContent=library.length+' scores loaded into '+librarySelection.label+'.';
+   $('importStatus').textContent='Practice library loaded.';
+   return;
+ }
  if(data.version===2){if(!Array.isArray(data.entries)||data.entries.length>100||!data.progress||typeof data.progress!=='object')throw new Error('Invalid library backup.');const validated=[];
-   for(const entry of data.entries){if(typeof entry.source!=='string'||typeof entry.filename!=='string')throw new Error('Invalid score entry.');const id=await scoreId(entry.partId?entry.source+'\nPiano part: '+entry.partId:entry.source);if(id!==entry.id)throw new Error('A score in this backup does not match its identity.');validated.push({...entry,id,score:parseMusicXML(entry.source,entry.filename,DOMParser,entry.partId||null)});}
+   for(const entry of data.entries){if(typeof entry.source!=='string'||typeof entry.filename!=='string')throw new Error('Invalid score entry.');const id=await scoreId(entry.partId?entry.source+'\nPiano part: '+entry.partId:entry.source);if(id!==entry.id)throw new Error('A score in this backup does not match its identity.');validated.push({...entry,id,score:scoreFromEntry(entry)});}
    // Validate every state before writing anything.
    const states=[];for(const [id,incoming] of Object.entries(data.progress)){const entry=validated.find(e=>e.id===id)||library.find(e=>e.id===id);if(id!==BUILTIN&&!entry)throw new Error('Backup refers to an unknown score.');const piece=id===BUILTIN?builtinScore:entry.score;const parts=id===BUILTIN?builtinSections:makeSections(piece.measures,[1,2,4].includes(incoming?.sectionSize)?incoming.sectionSize:2);states.push([id,checkedState(incoming,parts,piece.measures)]);}
-   for(const entry of validated){await storeScore(entry);if(!library.some(e=>e.id===entry.id))library.push(entry);}
+   for(const entry of validated){
+     await storeScore(entry);
+     if(!allScores.some(e=>e.id===entry.id))allScores.push(entry);
+     if(!library.some(e=>e.id===entry.id))library.push(entry);
+   }
+   if(librarySelection){librarySelection.ids=library.map(entry=>entry.id);rememberLibrary();}
    for(const [id,incoming] of states){const key=progressKey(id);let existing={};try{existing=JSON.parse(localStorage.getItem(key)||'{}');}catch{}for(const [k,r] of Object.entries(existing.records||{}))if(r.last>(incoming.records[k]?.last||0))incoming.records[k]=r;for(const p of ['learn','mix','polish','perform'])if((existing.stages?.[p]?.completed||0)>incoming.stages[p].completed)incoming.stages[p]=existing.stages[p];incoming.notes={...(existing.notes||{}),...incoming.notes};if((existing.practiceTiming?.activeSeconds||0)>(incoming.practiceTiming?.activeSeconds||0))incoming.practiceTiming=timingState(existing.practiceTiming);localStorage.setItem(key,JSON.stringify(incoming));}
    if(data.daily){daily=mergeDaily(daily,data.daily);saveDaily();}
    if(data.settings?.device&&typeof data.settings.device==='object'&&$('restoreDevice').checked){const incoming=data.settings.device;for(const s of settings.filter(s=>s.scope==='device'))display[s.key]=validate(s.key,incoming[s.key],display[s.key]);display.keys=validKeys({...display.keys,...incoming.keys});applyDisplay();}
@@ -561,13 +636,14 @@ function checkedState(value,parts,measures){
 async function initializeLibrary(){
  let saved=[];try{saved=await listScores();}catch{$('libraryStatus').textContent='Browser storage is unavailable. Bundled pieces still work; imported scores require browser storage.';}
 
- library=mergeRepertoire(saved.map(entry=>{try{return {...entry,score:parseMusicXML(entry.source,entry.filename,DOMParser,entry.partId||null)};}catch{return entry;}}),bundled.entries);
+ allScores=mergeRepertoire(saved.map(entry=>{try{return {...entry,score:scoreFromEntry(entry)};}catch{return entry;}}),bundled.entries);
+ selectLibrary(librarySelection);
  refreshLibrary();
  if(bundled.warnings.length)$('libraryStatus').textContent='Some bundled scores could not load. '+bundled.warnings.join(' ');
  let id;try{id=localStorage.getItem('piano-active-score');}catch{}
  const requested=new URLSearchParams(location.search).get('piece');
  if(requested)id=library.find(e=>e.filename===requested+'.musicxml')?.id||id;
- activateScore(library.some(entry=>entry.id===id)?id:opening.id);
+ activateScore(library.some(entry=>entry.id===id)?id:library[0].id);
 }
 initializeLibrary();
 
@@ -601,4 +677,12 @@ renderEstimate();
 function choosePianoPart(parts,filename){
  return new Promise(resolve=>{const dialog=$('pianoPartDialog'),select=$('pianoPart');select.replaceChildren();for(const part of parts)select.append(new Option(part.name+' ('+part.id+')',part.id));$('pianoPartFile').textContent=filename;dialog.returnValue='cancel';dialog.onclose=()=>resolve(dialog.returnValue==='import'?select.value:null);dialog.showModal();});
 }
-$('removeScore').onclick=async()=>{const entry=library.find(e=>e.id===activeId);if(!entry)return;if(!confirm('Remove '+entry.score.title+' and its practice progress from this browser? Download a backup first if you want to keep it.'))return;try{await deleteScore(entry.id);await deleteRecordings(entry.id).catch(()=>{});activateScore(opening.id);library=library.filter(e=>e.id!==entry.id);localStorage.removeItem(progressKey(entry.id));refreshLibrary();$('libraryStatus').textContent=entry.score.title+' removed.';}catch(error){$('libraryStatus').textContent='Removal failed: '+error.message;}};
+$('removeScore').onclick=async()=>{const entry=library.find(e=>e.id===activeId);if(!entry)return;if(!confirm('Remove '+entry.score.title+' and its practice progress from this browser? Download a backup first if you want to keep it.'))return;try{await deleteScore(entry.id);await deleteRecordings(entry.id).catch(()=>{});library=library.filter(e=>e.id!==entry.id);
+ allScores=allScores.filter(e=>e.id!==entry.id);
+ if(librarySelection){
+   selectLibrary({...librarySelection,ids:library.map(e=>e.id)});
+   rememberLibrary();
+ }
+ activateScore(library[0]?.id||opening.id);
+ localStorage.removeItem(progressKey(entry.id));
+ refreshLibrary();$('libraryStatus').textContent=entry.score.title+' removed.';}catch(error){$('libraryStatus').textContent='Removal failed: '+error.message;}};
