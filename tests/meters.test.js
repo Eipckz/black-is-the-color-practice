@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {DOMParser} from 'linkedom';
+import {DOMParser,parseHTML} from 'linkedom';
 import {parseMusicXML,importedExcerpt} from '../import-score.js';
 import {eventsFor,measureStarts,measureAt} from '../engine.js';
 import {makeCues} from '../follower.js';
@@ -47,4 +47,22 @@ test('a pickup before a meter change ends on the first barline',()=>{
   const pickup=xml.replace('<measure number="1">','<measure number="0"><attributes><divisions>2</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="2"><sign>F</sign><line>4</line></clef></attributes><note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><staff>1</staff></note></measure><measure number="1">');
   const s=parse(pickup);
   assert.deepEqual(s.measureStarts.slice(0,3),[0,3,7]);assert.equal(eventsFor(s,'right',1,1).find(e=>e.notes.length).beat,2);
+});
+
+test('engraved systems show meter and key changes without carrying old ones forward',()=>{
+  const source=xml.replace('<measure number="3"><attributes>','<measure number="3"><attributes><key><fifths>2</fifths></key>');
+  const score=parse(source);
+  const {window,document}=parseHTML('<html><body><div id="notation"></div></body></html>');
+  window.Element.prototype.getBBox=()=>({x:0,y:0,width:10,height:12});
+  const {ABCJS}=Object.assign(sandbox,{document,Element:window.Element,navigator:{userAgent:'node'},console:{log(){}}});
+  for(const hand of ['both','left','right']){
+    ABCJS.renderAbc('notation',importedExcerpt(score,hand,1,4,false,{bars:2}),{add_classes:true});
+    assert.doesNotMatch(document.getElementById('notation').textContent,/element type/);
+    for(const voice of hand==='both'?['v0','v1']:['v0']){
+      const glyphs=(mark,measure)=>[...document.querySelectorAll(`.abcjs-${mark}.abcjs-${voice}.abcjs-mm${measure} [data-name]`)]
+        .map(node=>node.getAttribute('data-name'));
+      assert.deepEqual([0,1,2,3].map(m=>glyphs('time-signature',m).join('')),['44','34','68','24']);
+      assert.deepEqual([0,1,2,3].map(m=>glyphs('key-signature',m)),[[],[],['accidentals.sharp','accidentals.sharp'],[]]);
+    }
+  }
 });

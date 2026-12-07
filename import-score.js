@@ -153,46 +153,58 @@ export function excerptVoices(score,hand,separate=false){
 }
 export function importedExcerpt(score,hand,start,end,large=false,layout={}){
   const ids=score.vocalLine || hand==='both'?['right','left']:[hand],starts=measureStarts(score),meterAt=m=>score.meters?.[m-1]??score.meter,lines=excerptVoices(score,hand,layout.separate),group=staff=>{const keys=lines.filter(l=>l.staff===staff).map(l=>l.key);return keys.length>1?'('+keys.join(' ')+')':keys[0];};
-  let abc=`X:1\nT:Measures ${start}-${end}\nM:${meterAt(start)}\nL:1/4\n%%score ${score.vocalLine?'melody ':''}${ids.length===2?'{ '+group('right')+' '+group('left')+' }':group(ids[0])}\n%%barsperstaff ${layout.bars??(large?1:2)}\n%%staffwidth ${layout.width??(large?300:540)}\n%%stretchlast 1\n%%measurenb 0\n%%setbarnb 2\n`;
+  let abc=`X:1\nT:Measures ${start}-${end}\nM:${meterAt(start)}\nL:1/4\n%%score ${score.vocalLine?'melody ':''}${ids.length===2?'{ '+group('right')+' '+group('left')+' }':group(ids[0])}\n%%staffwidth ${layout.width??(large?300:540)}\n%%stretchlast 1\n%%measurenb 0\n%%setbarnb 2\n`;
   for(const l of lines)abc+=`V:${l.key} clef=${l.staff==='melody'?'treble':score.clefs[l.staff]}`+(l.first?` name="${l.staff==='melody'?'Melody':l.staff==='right'?'RH':'LH'}"`:'')+(l.stem?' stem='+l.stem:'')+'\n';
   const openingKey=score.measureKeys?.[start-1]??0;
   abc+='K:'+keyNames[openingKey+7]+'\n';
-  for(const {key,staff:id,events,secondary,first:primary} of lines){abc+=`[V:${key}] `;const marks=layout.expression&&primary?score.expressions?.[id]||[]:[];
-    for(let m=start;m<=end;m++){
-      const fifths=score.measureKeys?.[m-1]??0,accidentals=new Map();
-      if(m>start&&meterAt(m)!==meterAt(m-1))abc+='[M:'+meterAt(m)+'] ';
-      if(m>start&&fifths!==(score.measureKeys?.[m-2]??0))abc+='[K:'+keyNames[fifths+7]+'] ';
-      const [beats,beatType]=meterAt(m).split('/').map(Number),group=beatType===8&&beats%3===0?1.5:1;
-      const inBar=events.filter(e=>e.beat>=starts[m-1]-1e-6&&e.beat<starts[m]-1e-6),barStart=starts[m-1];
-      let tupletRemaining=0,factor=1;
-      for(let i=0;i<inBar.length;i++){
-        const e=inBar[i];
-        if(!tupletRemaining){const t=tupletAt(inBar,i,group===1.5);factor=t?.factor??1;if(t){abc+='('+t.n+':'+t.m+':'+t.count;tupletRemaining=t.count;}}
-        const duration=e.duration*factor;
-        if(primary&&layout.expression&&score.timedLines){
-          const top=id===ids[0],bottom=id===ids.at(-1);
-          if(i===0){
-            if(top)abc+='"_~"';
-            if(bottom)abc+='"_!"';
+  // abcjs's bars-per-staff reflow can replay earlier key and meter changes on later systems.
+  const barsPerSystem=Math.max(1,layout.bars??(large?1:2));
+  for(let first=start;first<=end;first+=barsPerSystem){
+    const last=Math.min(end,first+barsPerSystem-1);
+    // Reopen a solo voice with a full voice field so abcjs attaches key changes to the new line.
+    const soloContinuation=lines.length===1&&first>start;
+    if(soloContinuation&&meterAt(first)!==meterAt(first-1))abc+=`M:${meterAt(first)}\n`;
+    for(const {key,staff:id,events,secondary,first:primary} of lines){
+      abc+=soloContinuation?`V:${key}\n`:`[V:${key}] `;
+      const marks=layout.expression&&primary?score.expressions?.[id]||[]:[];
+      for(let m=first;m<=last;m++){
+        const fifths=score.measureKeys?.[m-1]??0,accidentals=new Map();
+        if(m>start&&!(soloContinuation&&m===first)&&meterAt(m)!==meterAt(m-1))abc+='[M:'+meterAt(m)+'] ';
+        if(m>start&&fifths!==(score.measureKeys?.[m-2]??0))abc+='[K:'+keyNames[fifths+7]+'] ';
+        const [beats,beatType]=meterAt(m).split('/').map(Number),group=beatType===8&&beats%3===0?1.5:1;
+        const inBar=events.filter(e=>e.beat>=starts[m-1]-1e-6&&e.beat<starts[m]-1e-6),barStart=starts[m-1];
+        let tupletRemaining=0,factor=1;
+        for(let i=0;i<inBar.length;i++){
+          const e=inBar[i];
+          if(!tupletRemaining){const t=tupletAt(inBar,i,group===1.5);factor=t?.factor??1;if(t){abc+='('+t.n+':'+t.m+':'+t.count;tupletRemaining=t.count;}}
+          const duration=e.duration*factor;
+          if(primary&&layout.expression&&score.timedLines){
+            const top=id===ids[0],bottom=id===ids.at(-1);
+            if(i===0){
+              if(top)abc+='"_~"';
+              if(bottom)abc+='"_!"';
+            }
+            if(top)for(const mark of score.tempoWords.filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6)){
+              abc+='"^'+mark.text.replace(/["\\\r\n]/g,' ')+'"';
+            }
           }
-          if(top)for(const mark of score.tempoWords.filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6)){
-            abc+='"^'+mark.text.replace(/["\\\r\n]/g,' ')+'"';
-          }
-        }
-        if(primary)abc+=(score.chordLabels?.[id]||[]).filter(k=>Math.abs(k.beat-e.beat)<1e-6).map(k=>'\"_'+k.text+'\"').join('');
-        // A space breaks the beam: beam contiguous notes shorter than a quarter within one beat group.
-        const n=inBar[i+1],beamed=!tupletRemaining&&n&&e.notes.length&&n.notes.length&&duration<1&&n.duration*(tupletAt(inBar,i+1,group===1.5)?.factor??1)<1&&Math.abs(n.beat-e.beat-e.duration)<1e-6&&Math.floor((e.beat-barStart+1e-6)/group)===Math.floor((n.beat-barStart+1e-6)/group);
-        const separator=tupletRemaining&&--tupletRemaining||beamed?'':' ';
-        const here=(score.timedLines?[]:marks).filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6),expression=here.map(k=>k.pedal?pedalMark[k.pedal]:'').join('')+here.map(k=>k.dynamic?'!'+k.dynamic+'!':k.wedge?wedgeMark[k.wedge]:'').join('');
-        if(!e.notes.length){abc+=expression+(secondary?'x':'z')+fraction(duration)+separator;continue;}
-        const tokens=e.notes.map((n,i)=>{const p=e.spellings[i];let pitch=p.octave>=5?p.step.toLowerCase()+"'".repeat(p.octave-5):p.step+','.repeat(Math.max(0,4-p.octave));const previous=accidentals.get(pitch)??keyAlter(p.step,fifths);const accidental=p.alter===previous?'':p.alter>0?'^'.repeat(p.alter):p.alter<0?'_'.repeat(-p.alter):'=';accidentals.set(pitch,p.alter);return accidental+pitch+(e.tieStarts.includes(n)?'-':'');});
-        const fingering=e.fingers.filter(f=>/^[1-5]$/.test(f)).map(f=>'!'+f+'!').join('');
-        const slurOpen=layout.expression&&e.slurStart?'(':'',slurClose=layout.expression&&e.slurStop?')':'',arts=layout.expression?(e.arts||[]).map(a=>articulation[a]).join(''):'';
-        abc+=expression+slurOpen+fingering+arts+(tokens.length>1?'['+tokens.join('')+']':tokens[0].replace(/-$/,''))+fraction(duration)+(tokens.length===1&&tokens[0].endsWith('-')?'-':'')+slurClose+separator;
-      }abc+='| ';
-    }abc+='\n';
-    if(id==='melody')abc+='w: '+score.vocalLine.lyrics.slice(start-1,end).flat().join(' ')+'\n';
-  }return abc;
+          if(primary)abc+=(score.chordLabels?.[id]||[]).filter(k=>Math.abs(k.beat-e.beat)<1e-6).map(k=>'\"_'+k.text+'\"').join('');
+          // A space breaks the beam: beam contiguous notes shorter than a quarter within one beat group.
+          const n=inBar[i+1],beamed=!tupletRemaining&&n&&e.notes.length&&n.notes.length&&duration<1&&n.duration*(tupletAt(inBar,i+1,group===1.5)?.factor??1)<1&&Math.abs(n.beat-e.beat-e.duration)<1e-6&&Math.floor((e.beat-barStart+1e-6)/group)===Math.floor((n.beat-barStart+1e-6)/group);
+          const separator=tupletRemaining&&--tupletRemaining||beamed?'':' ';
+          const here=(score.timedLines?[]:marks).filter(k=>k.beat>=e.beat-1e-6&&k.beat<e.beat+e.duration-1e-6),expression=here.map(k=>k.pedal?pedalMark[k.pedal]:'').join('')+here.map(k=>k.dynamic?'!'+k.dynamic+'!':k.wedge?wedgeMark[k.wedge]:'').join('');
+          if(!e.notes.length){abc+=expression+(secondary?'x':'z')+fraction(duration)+separator;continue;}
+          const tokens=e.notes.map((n,i)=>{const p=e.spellings[i];let pitch=p.octave>=5?p.step.toLowerCase()+"'".repeat(p.octave-5):p.step+','.repeat(Math.max(0,4-p.octave));const previous=accidentals.get(pitch)??keyAlter(p.step,fifths);const accidental=p.alter===previous?'':p.alter>0?'^'.repeat(p.alter):p.alter<0?'_'.repeat(-p.alter):'=';accidentals.set(pitch,p.alter);return accidental+pitch+(e.tieStarts.includes(n)?'-':'');});
+          const fingering=e.fingers.filter(f=>/^[1-5]$/.test(f)).map(f=>'!'+f+'!').join('');
+          const slurOpen=layout.expression&&e.slurStart?'(':'',slurClose=layout.expression&&e.slurStop?')':'',arts=layout.expression?(e.arts||[]).map(a=>articulation[a]).join(''):'';
+          abc+=expression+slurOpen+fingering+arts+(tokens.length>1?'['+tokens.join('')+']':tokens[0].replace(/-$/,''))+fraction(duration)+(tokens.length===1&&tokens[0].endsWith('-')?'-':'')+slurClose+separator;
+        }abc+='| ';
+      }
+      abc+='\n';
+      if(id==='melody')abc+='w: '+score.vocalLine.lyrics.slice(first-1,last).flat().join(' ')+'\n';
+    }
+  }
+  return abc;
 }
 export async function readMusicXMLFile(file){
   if(file.size>8000000)fail('Choose a score smaller than 8 MB.');
