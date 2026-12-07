@@ -4,6 +4,7 @@ const text=(node,selector,fallback='')=>node.querySelector(selector)?.textConten
 const number=(node,selector,fallback)=>Number(text(node,selector,String(fallback)));
 const children=(node,name)=>Array.from(node.children).filter(n=>n.localName===name);
 const fail=message=>{throw new Error(message);};
+const chordLabel=/^(I|IV|V7(?:\/(?:IV|V))?|[A-G][b#]?m?7?)$/;
 export function parseMusicXML(source, filename='Imported score', Parser=DOMParser, partId=null, timedLines=false, preserveShortBars=false){
   if(source.length>8000000)fail('Choose a MusicXML file smaller than 8 MB.');
   if(/<!ENTITY/i.test(source))fail('XML entities are not supported. Export a fresh MusicXML file.');
@@ -48,10 +49,11 @@ export function parseMusicXML(source, filename='Imported score', Parser=DOMParse
       if(element.localName==='direction'){const hand=number(element,'staff',1)===2?'left':'right',at=base+cursor+number(element,'offset',0)/divisions;
         if(timedLines){
           const words=Array.from(element.querySelectorAll('direction-type > words, direction-type > metronome'),node=>
-            node.localName==='metronome'&&text(node,'beat-unit')==='quarter'?'♩ = '+text(node,'per-minute'):node.textContent.trim()).join(' ');
+            node.localName==='metronome'&&text(node,'beat-unit')==='quarter'?'♩ = '+text(node,'per-minute'):node.textContent.trim())
+            .filter(word=>word&&!chordLabel.test(word)).join(' ');
           if(words)tempoWords.push({beat:at,text:words});
         }
-        for(const type of element.querySelectorAll('direction-type > *')){if(type.localName==='words'&&/^(I|IV|V7|V7\/IV|[A-G][b#]?m?7?)$/.test(type.textContent.trim())){chordLabels[hand].push({beat:at,text:type.textContent.trim()});}else if(type.localName==='dynamics'){const name=dynamicName(type.firstElementChild?.localName);if(name)marks[hand].push({beat:at,dynamic:name});}else if(type.localName==='wedge'){const kind=type.getAttribute('type');if(kind==='crescendo'||kind==='diminuendo'){openWedge[hand]=kind;marks[hand].push({beat:at,wedge:kind});}else if(kind==='stop'&&openWedge[hand]){marks[hand].push({beat:at,wedge:'stop-'+openWedge[hand]});openWedge[hand]=null;}}else if(type.localName==='pedal'){const kind=type.getAttribute('type');if(['start','stop','change'].includes(kind))marks[hand].push({beat:at,pedal:kind});}}
+        for(const type of element.querySelectorAll('direction-type > *')){if(type.localName==='words'&&chordLabel.test(type.textContent.trim())){chordLabels[hand].push({beat:at,text:type.textContent.trim()});}else if(type.localName==='dynamics'){const name=dynamicName(type.firstElementChild?.localName);if(name)marks[hand].push({beat:at,dynamic:name});}else if(type.localName==='wedge'){const kind=type.getAttribute('type');if(kind==='crescendo'||kind==='diminuendo'){openWedge[hand]=kind;marks[hand].push({beat:at,wedge:kind});}else if(kind==='stop'&&openWedge[hand]){marks[hand].push({beat:at,wedge:'stop-'+openWedge[hand]});openWedge[hand]=null;}}else if(type.localName==='pedal'){const kind=type.getAttribute('type');if(['start','stop','change'].includes(kind))marks[hand].push({beat:at,pedal:kind});}}
         continue;}
       if(element.localName!=='note')continue;
       const duration=number(element,'duration',0)/divisions;if(!(duration>0))fail('Every note needs a positive duration. Export a measured practice copy.');

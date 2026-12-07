@@ -8,7 +8,7 @@ import {freshState,rememberStage,switchStage,rateRound,chooseLesson,makeSections
 import {shapePianoNotes} from './expressive-piano.js';
 import {drawExpressionLines} from './expression-lines.js';
 import {renderWindow,contextMeasures,lineBars,firstSectionNode} from './view.js?v=3';
-import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=28';
+import {excerptVoices,parseMusicXML,readMusicXMLFile,importedExcerpt} from './import-score.js?v=29';
 import {BUILTIN,progressKey,scoreId,listScores,storeScore,storeScores,deleteScore,listRecordings,storeRecording,deleteRecording,deleteRecordings} from './library.js?v=14';
 import {settings,settingByKey,groups,validate,actions,validKeys,presets,matchingPreset} from './settings.js?v=9';
 const bundled = await loadRepertoire();
